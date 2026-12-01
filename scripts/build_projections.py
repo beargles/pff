@@ -60,9 +60,8 @@ RECENCY_WEIGHTS = [0.4, 0.3, 0.2, 0.1]
 # per-game projection (or DK's average) as a placeholder.
 EWMA_SPAN = 5
 
-# "Upside 140" model (see Upside140 below): short EWMA span + stdev bonus.
-UPSIDE_EWMA_SPAN = 2
-UPSIDE_SD_WEIGHT = 1.5
+# "2026 Floor" model (see Floor26 below): 2026-only mean minus this many SDs.
+FLOOR26_SD_WEIGHT = 1.0
 
 # Whether load_history() blends in the prior season's games. Tested
 # 2026-11-04: dropping 2025 made Floor-based lineups ~10+ pts worse with only
@@ -733,25 +732,18 @@ def main():
 
         value = round(projection / (p["salary"] / 1000), 3) if p["salary"] else 0
 
-        # Upside140: the "chase 140+" build (2026-11-04 backtest, weeks 2-8):
-        # 2-game EWMA over every 2026 game + 1.5 x the 2026 stdev, paired in
-        # the optimizer with a QB + 2 WR/TE stack. With no 2026 games, fall
-        # back to 70% of Projection; with fewer than 2, assume stdev = 60% of
-        # the mean.
+        # Floor26: the 2026-only floor (2026-12-01 backtest, weeks 2-12; it
+        # replaced the Upside 140 model). Mean of every 2026 game minus 1 x the
+        # 2026 stdev, paired in the optimizer with a QB + 1 WR/TE stack. With no
+        # 2026 games, fall back to 70% of Projection; with fewer than 2, assume
+        # stdev = 60% of the mean.
         pts_2026 = [pt for _, pt in games_2026]
-        if pts_2026:
-            alpha = 2 / (UPSIDE_EWMA_SPAN + 1)
-            upside_mu = pts_2026[0]
-            for pt in pts_2026[1:]:
-                upside_mu = alpha * pt + (1 - alpha) * upside_mu
-        else:
-            upside_mu = 0.7 * projection
+        floor26_mu = sum(pts_2026) / len(pts_2026) if pts_2026 else 0.7 * projection
         if len(pts_2026) >= 2:
-            m = sum(pts_2026) / len(pts_2026)
-            upside_sd = (sum((x - m) ** 2 for x in pts_2026) / (len(pts_2026) - 1)) ** 0.5
+            floor26_sd = (sum((x - floor26_mu) ** 2 for x in pts_2026) / (len(pts_2026) - 1)) ** 0.5
         else:
-            upside_sd = 0.6 * upside_mu
-        upside140 = round(max(0.0, upside_mu + UPSIDE_SD_WEIGHT * upside_sd), 2)
+            floor26_sd = 0.6 * floor26_mu
+        floor26 = round(max(0.0, floor26_mu - FLOOR26_SD_WEIGHT * floor26_sd), 2)
 
         # Floor: only meaningful with >= 3 games of history; below that the
         # sample stdev is too noisy to call it a "floor" with any confidence.
@@ -869,7 +861,7 @@ def main():
             "EwmaProjection": ewma_projection,
             "EwmaValue": ewma_value,
             "EwmaNotes": ewma_notes,
-            "Upside140": upside140,
+            "Floor26": floor26,
             "FadeTarget": fade_target,
             "PtsLastWk": pts_last_wk,
             "PtsAvg3": pts_avg3,
